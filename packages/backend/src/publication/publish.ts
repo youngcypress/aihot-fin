@@ -93,6 +93,8 @@ export interface V1ItemPayload {
   title: string;
   originalTitle: string | null;
   summary: string | null;
+  /** 发布者/媒体名（json_list 的 authorPaths，如新浪滚动的"环球市场播报"）；无则 null */
+  author: string | null;
   source: { name: string };
   links: { aihot: string; original: string };
   publishedAt: string | null;
@@ -133,6 +135,7 @@ function round1(n: number | null): number | null {
 export function v1Payload(p: {
   articleId: string; title: string; originalTitle: string | null; summary: string | null; sourceName: string; url: string;
   publishedAt: Date | null; discoveredAt: Date; category: string | null; score: number | null; selected: boolean; reason: string | null;
+  author?: string | null;
 }): V1ItemPayload {
   const aihot = itemUrl(p.articleId);
   return {
@@ -140,6 +143,7 @@ export function v1Payload(p: {
     title: p.title,
     originalTitle: p.originalTitle,
     summary: p.summary,
+    author: p.author ?? null,
     source: { name: p.sourceName },
     links: { aihot, original: p.url },
     publishedAt: p.publishedAt ? p.publishedAt.toISOString() : null,

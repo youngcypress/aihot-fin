@@ -3441,6 +3441,13 @@
               "null"
             ]
           },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "发布者/媒体名（如新浪滚动的环球市场播报），无则 null"
+          },
           "source": {
             "type": "object",
             "required": [
