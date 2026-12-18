@@ -26,7 +26,8 @@ jobs:
           # 孤儿分支只放产物：每次单 commit force push，历史不膨胀
           git checkout --orphan pm-data-tmp
           git rm -rf --cached . >/dev/null 2>&1 || true
-          find . -mindepth 1 -maxdepth 1 ! -name 'polymarket.json' -exec rm -rf {} +
+          # 排除 .git（删了它后续 git 命令全挂）和产物本身
+          find . -mindepth 1 -maxdepth 1 ! -name 'polymarket.json' ! -name '.git' -exec rm -rf {} +
           git add polymarket.json
           git commit -m "polymarket.json $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           git push -f origin pm-data-tmp:pm-data
