@@ -135,25 +135,66 @@ function placeOf(text: string): { country: string; lat: number; lng: number } | 
   return null;
 }
 
-/** 免费翻译通道（OpenFinLens 同款 mymemory）；失败返回 null，展示回退英文 */
-async function translate(text: string): Promise<string | null> {
-  const q = text.slice(0, 480);
-  if (!q.trim()) return null;
+/** 人名词组（首字母大写词组，如 "Marine Le Pen"）：按用户口径保留英文不翻 */
+function isPersonName(s: string): boolean {
+  const words = s.trim().split(/\s+/);
+  return words.length >= 1 && words.length <= 5 &&
+    words.every((w) => /^[A-ZÀ-Þ]/.test(w)) &&
+    words.every((w) => w.length <= 24);
+}
+
+/** google 免费端点（OpenFinLens 同款备用通道；gtx client 无 key） */
+async function translateGoogle(q: string): Promise<string | null> {
   try {
     const r = await fetch(
-      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=en|zh-CN`,
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(q)}`,
       { signal: AbortSignal.timeout(8000) },
     );
     if (!r.ok) return null;
-    const j = (await r.json()) as { responseData?: { translatedText?: string } };
-    const t = j?.responseData?.translatedText;
-    return typeof t === "string" && t.trim() && !/MYMEMORY WARNING/i.test(t) ? t : null;
+    const j = (await r.json()) as unknown;
+    const parts =
+      Array.isArray(j) && Array.isArray(j[0])
+        ? (j[0] as Array<[string]>).map((x) => x?.[0] ?? "").join("")
+        : "";
+    return parts.trim() || null;
   } catch {
     return null;
   }
 }
 
-/** gamma event → 卡片：门槛 → 黑名单/政治风险 → 六类白名单（不命中丢弃）→ 主盘取档 */
+/** 免费翻译：mymemory 主 → google 备（OpenFinLens 同款双通道），各重试后仍失败返回 null 回退英文 */
+async function translate(text: string): Promise<string | null> {
+  const q = text.slice(0, 480);
+  if (!q.trim() || isPersonName(q)) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(
+        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=en|zh-CN`,
+        { signal: AbortSignal.timeout(8000) },
+      );
+      if (r.ok) {
+        const j = (await r.json()) as { responseData?: { translatedText?: string } };
+        const t = j?.responseData?.translatedText;
+        if (typeof t === "string" && t.trim() && !/MYMEMORY WARNING/i.test(t)) return t;
+      }
+    } catch {
+      /* 网络抖动重试 */
+    }
+    const g = await translateGoogle(q);
+    if (g) return g;
+    await new Promise((res) => setTimeout(res, 400 * (attempt + 1)));
+  }
+  return null;
+}
+
+/* 占位档位：Polymarket 给"还没人填的槽位"自动建市场（Person A…、Candidate N…），
+   零成交零流动性或默认价 0.5，不是真实报价（原作者口径，防 rest 概率被撑爆） */
+const PLACEHOLDER_RE =
+  /^(person|list|candidate|option|field|group|slot|choice|name|tbd|n\/a|other|field a)\s*([a-z0-9]{1,3})?$/i;
+
+/** gamma event → 卡片（原作者 parseEvent 口径）：
+ *  遍历全部 markets，只认 Yes/No 二元盘，label=groupItemTitle（negRisk 子市场=候选人名），
+ *  占位/零成交剔除，档位按概率降序截 6。 */
 export function normalize(ev: Record<string, unknown>): EventOut | null {
   const volume24hr = num(ev.volume24hr);
   if (volume24hr < MIN_VOL_24H && num(ev.volume) < MIN_VOLUME) return null;
@@ -166,23 +207,26 @@ export function normalize(ev: Record<string, unknown>): EventOut | null {
 
   const markets = Array.isArray(ev.markets) ? ev.markets : [];
   const outcomes: Outcome[] = [];
-  // 只取第一个有效 market（主问题盘）：体育/衍生盘会灌满卡片；多候选人同在主 market 内
   for (const m of markets as Array<Record<string, unknown>>) {
-    const labels = asArray(m.outcomes);
+    if (m.closed === true) continue;
+    const labels = asArray(m.outcomes).map((x) => String(x).toLowerCase());
+    if (labels.length !== 2 || labels[0] !== "yes" || labels[1] !== "no") continue;
     const prices = asArray(m.outcomePrices);
-    if (labels.length < 2 || prices.length !== labels.length) continue;
-    const q = String(m.question ?? "");
-    for (let i = 0; i < labels.length; i++) {
-      const change = i === 0 && m.oneDayPriceChange != null ? num(m.oneDayPriceChange) * 100 : null;
-      outcomes.push({
-        label: labels.length > 2 && q ? `${q}: ${labels[i]}` : String(labels[i]),
-        probability: prices[i] == null ? null : num(prices[i]),
-        change24h: change,
-      });
-    }
-    break;
+    const p = prices[0] == null ? NaN : num(prices[0]);
+    if (!(p >= 0 && p <= 1)) continue; // 无报价=占位市场
+    const label = String(m.groupItemTitle ?? "").trim() || "Yes";
+    const mVol = num(m.volume24hr);
+    const mLiq = num(m.liquidity);
+    // 零成交零流动性的槽位即便有报价也是噪声（Polymarket 默认挂 0.5）
+    if (!(mVol || mLiq) && (PLACEHOLDER_RE.test(label) || p === 0.5)) continue;
+    outcomes.push({
+      label,
+      probability: p,
+      change24h: m.oneDayPriceChange == null ? null : num(m.oneDayPriceChange) * 100,
+    });
   }
   if (!outcomes.length) return null;
+  outcomes.sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0));
 
   const place = placeOf(title);
   return {
