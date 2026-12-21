@@ -20,11 +20,13 @@ export type EventOut = {
   outcomes: Outcome[];
 };
 
-export const CAP = 30;
+export const CAP = 60;
 export const MIN_VOL_24H = 3000;
 export const MIN_VOLUME = 50_000;
 
-/* ---- 分类：六类白名单，先后即优先级；判定只看标题（tag 宽标签会误挂） ---- */
+/* ---- 分类：六类白名单，先后即优先级；标题正则优先，未命中再看 gamma 的细分 tag ----
+ * 12-21：原来只拉 volume24hr top100 且只看标题 → 宏观/贸易/能源三类 0 条；
+ * 现在多页 top500 + 按细分 tag 查询，tag 仅作标题未命中时的兜底（避免宽标签误挂）。 */
 export const CAT_META: Record<string, { label: string; color: string }> = {
   central_bank: { label: "央行", color: "#5b8def" },
   macro: { label: "宏观", color: "#e0a83c" },
@@ -34,12 +36,20 @@ export const CAT_META: Record<string, { label: string; color: string }> = {
   energy: { label: "能源", color: "#c97b4a" },
 };
 const CAT_RULES: Array<{ cat: string; re: RegExp }> = [
-  { cat: "central_bank", re: /\b(fed|fomc|fed rates|federal reserve|jerome powell|powell|interest rates?|rate cuts?|rate hikes?|rate decision|monetary policy|ecb|european central bank|bank of japan|pboc|people'?s bank of china|central bank|policy rate)\b/i },
-  { cat: "macro", re: /\b(economy|economic policy|economics|inflation|cpi|jobs report|recession|gdp|unemployment|government shutdown|debt limit|debt ceiling|us debt|budget|tax cuts?|spending bill|treasury (yield|sector)|bond yields?)\b/i },
-  { cat: "trade", re: /\b(tariffs?|trade war|trade policy|trade deal|import dut|exports?|export ban|embargo|sanctions?)\b/i },
-  { cat: "geopolitics", re: /\b(geopolitics|geo politics|ukraine|russia|israel|israeli|iran|iranian|gaza|china|taiwan|north korea|korea|middle east|venezuela|nato|nuclear|war|ceasefire|military|defense|strait of hormuz|hormuz)\b/i },
+  { cat: "central_bank", re: /\b(fed|fomc|fed rates|federal reserve|jerome powell|powell|interest rates?|rate cuts?|rate hikes?|rate decision|monetary policy|ecb|european central bank|bank of japan|boj|boe|bank of england|pboc|people'?s bank of china|central bank|policy rate|reserve bank)\b/i },
+  { cat: "macro", re: /\b(economy|economic policy|economics|economic growth|inflation|cpi|ppi|pce|jobs report|payrolls?|recession|gdp|unemployment|government shutdown|debt limit|debt ceiling|us debt|budget|tax cuts?|spending bill|treasury (yield|sector)|bond yields?|retail sales|industrial production|wage growth|housing starts|sovereign default|debt default)\b/i },
+  { cat: "trade", re: /\b(tariffs?|tariff rate|trade war|trade policy|trade deal|trade agreement|trade talks|import dut|export ban|export dut|embargo|sanctions?|section 232|section 338|duty rate)\b/i },
+  { cat: "geopolitics", re: /\b(geopolitics|geo politics|ukraine|russia|israel|israeli|iran|iranian|gaza|china|taiwan|north korea|korea|middle east|venezuela|cuba|cuban|nato|nuclear|war|ceasefire|military|defense|strait of hormuz|hormuz|blockade|invade|invasion)\b/i },
   { cat: "election", re: /\b(politics|us politics|elections?|elect|congress|midterms?|primaries?|senate|house|house of representatives|presidential|president|governor|mayor|prime minister|chancellor|referendum|ballot|primary|coalition|parliament|parliamentary|cabinet|press secretary|supreme court|justice|politician|vote)\b/i },
-  { cat: "energy", re: /\b(oil|opec|crude|natural gas|energy|gasoline|brent|wti|pipeline|refinery)\b/i },
+  { cat: "energy", re: /\b(oil|opec|crude|natural gas|energy|gasoline|brent|wti|pipeline|refinery|diesel|heating oil|iea|lng|spr|strategic petroleum|gas prices)\b/i },
+];
+const TAG_CAT: Array<{ cat: string; slugs: string[] }> = [
+  { cat: "central_bank", slugs: ["fed", "fomc", "fed-rates", "federal-reserve", "central-bank", "ecb", "boj", "pboc", "interest-rates", "rate-cuts", "rate-hikes", "bank-of-japan", "bank-of-england"] },
+  { cat: "macro", slugs: ["economy", "economics", "macro", "inflation", "cpi", "gdp", "unemployment", "recession", "jobs-report", "economic-policy", "pce"] },
+  { cat: "trade", slugs: ["tariffs", "trade-war", "trade-deal", "trade-policy", "exports", "imports", "sanctions"] },
+  { cat: "geopolitics", slugs: ["geopolitics", "ukraine", "russia", "israel", "iran", "china", "venezuela", "cuba", "middle-east", "nato", "ceasefire"] },
+  { cat: "election", slugs: ["elections", "politics", "trump", "us-presidential-election", "global-elections", "world-elections", "main-election"] },
+  { cat: "energy", slugs: ["oil", "energy", "crude-oil", "opec", "natural-gas", "gasoline", "wti", "brent"] },
 ];
 const BLACKLIST_RE = /\b(nfl|nba|mlb|nhl|ufc|wwe|fifa|uefa|premier league|la liga|serie a|bundesliga|mls|cricket|formula 1|grand prix|nascar|olympics?|olympic|world cup|champions league|europa league|fa cup|copa america|grand slam|boxing|worlds|blast slam|esports?|e-?sports|dota 2?|valorant|counter-?strike|cs2|league of legends|lol|overwatch|rainbow six|rocket league|tennis|wimbledon|french open|australian open|super bowl|netflix show|stranger things|squid game|minecraft|grand theft auto|gta 6|album|box office|met gala|celebrit|kardashian|taylor swift|nobel prize|bitcoin|btc|ethereum|eth price|solana|xrp|dogecoin|memecoin|stablecoin|crypto|bitcoin price|aliens?|alien|ufo|extraterrestrial|tweets?|twitter|truth social|post on|posting on|posts? a (photo|video|statement)|time person of the year|pope|papa|rumor|dating|divorce|grammy|emmy|golden globe|eurovision|oscar|academy award|who will win the ball|ballon d'or)\b/i;
 const BLACKLIST_CS_RE = /\bUS Open\b/;
@@ -57,11 +67,27 @@ const PLACES: Array<[RegExp, string, number, number]> = [
   [/saudi|riyadh/i, "沙特", 24.71, 46.68],
   [/opec|vienna/i, "奥地利", 48.21, 16.37],
   [/china|chinese|beijing|shanghai|shenzhen|pboc|yuan|renminbi/i, "中国", 39.904, 116.407],
-  [/united states|u\.s\.|washington|white house|new york|federal reserve|wall street/i, "美国", 38.895, -77.036],
-  [/canada|ottawa/i, "加拿大", 45.42, -75.7],
+  [/united states|u\.s\.|\bUS\b|usa|washington|white house|new york|california|texas|federal reserve|fomc|wall street|trump|republican|democrat|american|congress|senate/i, "美国", 38.895, -77.036],
+  [/canada|ottawa|ontario|quebec/i, "加拿大", 45.42, -75.7],
   [/mexico/i, "墨西哥", 19.43, -99.13],
   [/brazil|brasilia/i, "巴西", -15.79, -47.88],
   [/argentina/i, "阿根廷", -34.6, -58.38],
+  [/venezuela|caracas|maduro|machado/i, "委内瑞拉", 10.48, -66.9],
+  [/cuba|cuban|havana/i, "古巴", 23.11, -82.37],
+  [/bolivia/i, "玻利维亚", -16.5, -68.15],
+  [/ecuador/i, "厄瓜多尔", -0.18, -78.47],
+  [/paraguay/i, "巴拉圭", -25.26, -57.58],
+  [/uruguay/i, "乌拉圭", -34.9, -56.16],
+  [/panama canal|panama/i, "巴拿马", 8.98, -79.52],
+  [/guatemala/i, "危地马拉", 14.63, -90.51],
+  [/honduras/i, "洪都拉斯", 14.07, -87.19],
+  [/el salvador/i, "萨尔瓦多", 13.69, -89.22],
+  [/nicaragua/i, "尼加拉瓜", 12.13, -86.25],
+  [/costa rica/i, "哥斯达黎加", 9.93, -84.08],
+  [/haiti/i, "海地", 18.59, -72.3],
+  [/dominican republic/i, "多米尼加", 18.47, -69.9],
+  [/jamaica/i, "牙买加", 18.0, -76.8],
+  [/guyana/i, "圭亚那", 6.8, -58.16],
   [/united kingdom|britain|british|london|boe|bank of england/i, "英国", 51.51, -0.13],
   [/france|french|paris/i, "法国", 48.86, 2.35],
   [/germany|berlin|bundesbank/i, "德国", 52.52, 13.4],
@@ -125,8 +151,22 @@ export const asArray = (v: unknown): unknown[] => {
   return [];
 };
 
-function catOf(text: string): string | null {
-  for (const r of CAT_RULES) if (r.re.test(text)) return r.cat;
+/** gamma event 的 tag：slug 集合 + 全部 slug/label 拼成的文本（地名/分类兜底用） */
+function tagsOf(ev: Record<string, unknown>): { slugs: Set<string>; text: string } {
+  const arr = Array.isArray(ev.tags) ? (ev.tags as Array<Record<string, unknown>>) : [];
+  const slugs = new Set<string>();
+  const parts: string[] = [];
+  for (const t of arr) {
+    const slug = String(t?.slug ?? "").toLowerCase();
+    if (slug) slugs.add(slug);
+    parts.push(slug, String(t?.label ?? ""));
+  }
+  return { slugs, text: parts.join(" ") };
+}
+
+function catOf(title: string, slugs: Set<string>): string | null {
+  for (const r of CAT_RULES) if (r.re.test(title)) return r.cat;
+  for (const tc of TAG_CAT) if (tc.slugs.some((s) => slugs.has(s))) return tc.cat;
   return null;
 }
 
@@ -202,8 +242,9 @@ export function normalize(ev: Record<string, unknown>): EventOut | null {
   if (!title) return null;
   if (BLACKLIST_RE.test(title) || BLACKLIST_CS_RE.test(title)) return null;
   if (POLITICAL_RISK_RE.test(title)) return null;
-  const category = catOf(title);
-  if (!category) return null; // 白名单口径：标题必须命中类别才入榜
+  const { slugs, text: tagText } = tagsOf(ev);
+  const category = catOf(title, slugs);
+  if (!category) return null; // 白名单口径：标题或细分 tag 命中类别才入榜
 
   const markets = Array.isArray(ev.markets) ? ev.markets : [];
   const outcomes: Outcome[] = [];
@@ -228,7 +269,7 @@ export function normalize(ev: Record<string, unknown>): EventOut | null {
   if (!outcomes.length) return null;
   outcomes.sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0));
 
-  const place = placeOf(title);
+  const place = placeOf(title + " " + tagText);
   return {
     id: String(ev.id ?? ev.slug ?? ""),
     title,
@@ -241,12 +282,25 @@ export function normalize(ev: Record<string, unknown>): EventOut | null {
   };
 }
 
+/** 翻译缓存（上一轮产物里的 titleZh/labelZh 复用，避免 2 分钟一轮反复打免费翻译接口） */
+export type TransCache = Map<string, string>;
+
+export function cacheFrom(prev: { events?: EventOut[] } | null | undefined): TransCache {
+  const m: TransCache = new Map();
+  for (const e of prev?.events ?? []) {
+    if (e.titleZh) m.set("t:" + e.title, e.titleZh);
+    for (const o of e.outcomes ?? []) if (o.labelZh) m.set("l:" + o.label, o.labelZh);
+  }
+  return m;
+}
+
 /**
  * raw gamma 数组 → 榜单：过滤 + 分类分组（组内 24h 降序、区按组内最热降序）
- * + 中文翻译（标题/档位名，失败保留英文）。
+ * + 中文翻译（标题/档位名，失败保留英文；cache 命中直接复用）。
  */
 export async function toEvents(
   raw: Record<string, unknown>[],
+  cache: TransCache = new Map(),
 ): Promise<{ generatedAt: string; events: EventOut[] }> {
   const events = raw
     .map(normalize)
@@ -254,14 +308,23 @@ export async function toEvents(
     .sort((a, b) => b.volume24hr - a.volume24hr)
     .slice(0, CAP * 2); // 翻译前多留余量，翻译不丢条
 
+  const tr = async (prefix: string, text: string): Promise<string | null> => {
+    const key = prefix + text;
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const t = await translate(text);
+    if (t) cache.set(key, t);
+    return t;
+  };
+
   // 翻译：逐条串行太慢 → 并发 6 路；mymemory 免费档限速友好
   const queue = [...events];
   const workers = Array.from({ length: 6 }, async () => {
     for (;;) {
       const e = queue.shift();
       if (!e) return;
-      e.titleZh = (await translate(e.title)) ?? undefined;
-      for (const o of e.outcomes) o.labelZh = (await translate(o.label)) ?? undefined;
+      e.titleZh = (await tr("t:", e.title)) ?? undefined;
+      for (const o of e.outcomes) o.labelZh = (await tr("l:", o.label)) ?? undefined;
     }
   });
   await Promise.all(workers);
@@ -280,22 +343,50 @@ export async function toEvents(
   return { generatedAt: new Date().toISOString(), events: ordered };
 }
 
-export const GAMMA_URL =
-  "https://gamma-api.polymarket.com/events?closed=false&active=true&archived=false" +
-  "&limit=200&order=volume24hr&ascending=false";
+export const GAMMA_BASE = "https://gamma-api.polymarket.com";
+const GAMMA_FILTER = "closed=false&active=true&archived=false&order=volume24hr&ascending=false";
+/** 细分 tag 查询（12-21）：top 榜被体育/crypto 占满，宏观/贸易/能源要单独按 tag 捞 */
+const TAG_QUERIES = ["economy", "economics", "macro", "tariffs", "trade", "oil", "energy", "fed", "inflation", "geopolitics", "politics", "elections"];
+const TOP_PAGES = 5;
 
-/** pm-data 分支上的静态产物（GitHub Actions 每 30 分钟采集；服务器可直连 raw.githubusercontent） */
+/** gamma 候选查询集合：成交量前 500（每页100×5）+ 12 个细分 tag 各前 50 */
+export function gammaUrls(): string[] {
+  const urls: string[] = [];
+  for (let p = 0; p < TOP_PAGES; p++) urls.push(`${GAMMA_BASE}/events?${GAMMA_FILTER}&limit=100&offset=${p * 100}`);
+  for (const slug of TAG_QUERIES) urls.push(`${GAMMA_BASE}/events?${GAMMA_FILTER}&limit=50&tag_slug=${slug}`);
+  return urls;
+}
+
+/** 并发拉全部候选查询并按 event id 去重；全部失败才抛错 */
+export async function fetchGammaRaw(): Promise<Record<string, unknown>[]> {
+  const rs = await Promise.allSettled(
+    gammaUrls().map(async (u) => {
+      const res = await fetch(u, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) throw new Error(`gamma-api ${res.status}`);
+      return (await res.json()) as Record<string, unknown>[];
+    }),
+  );
+  const seen = new Map<string, Record<string, unknown>>();
+  let ok = 0;
+  for (const r of rs) {
+    if (r.status !== "fulfilled" || !Array.isArray(r.value)) continue;
+    ok++;
+    for (const ev of r.value) {
+      const id = String(ev?.id ?? ev?.slug ?? "");
+      if (id && !seen.has(id)) seen.set(id, ev);
+    }
+  }
+  if (!ok) throw new Error("gamma-api 全部查询失败");
+  return [...seen.values()];
+}
+
+/** pm-data 分支上的静态产物（GitHub Actions 循环采集；服务器可直连 raw.githubusercontent） */
 export const STATIC_URL =
   "https://raw.githubusercontent.com/youngcypress/aihot-fin/pm-data/polymarket.json";
 
 /** 在线拉取 gamma（GitHub Actions / 本地开发；生产被墙，由 fetchRaw 竞速补位） */
-export async function fetchGamma(): Promise<{ generatedAt: string; events: EventOut[] }> {
-  const res = await fetch(GAMMA_URL, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`gamma-api ${res.status}`);
-  return toEvents((await res.json()) as Record<string, unknown>[]);
+export async function fetchGamma(cache: TransCache = new Map()): Promise<{ generatedAt: string; events: EventOut[] }> {
+  return toEvents(await fetchGammaRaw(), cache);
 }
 
 /** 拉静态产物（生产主源；分支未建时 404 抛错，由调用方与 gamma 竞速） */

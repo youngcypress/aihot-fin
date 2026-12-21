@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { defineServerModule } from "@aihot/backend/modules";
 import { fetchGamma, fetchRaw, type EventOut } from "./collect.ts";
 
-const TTL_MS = 5 * 60_000;
+const TTL_MS = 60_000; // 12-21：pm-data 每 2 分钟刷新，服务端缓存从 5 分钟收到 1 分钟
 const STATIC_FILE = path.join(process.env.AIHOT_DATA_DIR || "/data", "polymarket.json");
 
 type PmData = { generatedAt: string; events: EventOut[] };
@@ -44,7 +44,7 @@ export default defineServerModule({
     app.get("/api/modules/polymarket/events", async (_req, reply) => {
       try {
         const data = await loadEvents();
-        reply.header("Cache-Control", "public, max-age=300");
+        reply.header("Cache-Control", "public, max-age=60");
         return data;
       } catch (err) {
         // 上游间歇不可达：回退旧缓存（不刷新时间戳，下次仍重试）；无缓存才 502

@@ -1,33 +1,62 @@
 # Polymarket 静态产物采集：海外 runner 直连 gamma-api（国内服务器被墙），
 # 产物发布到孤儿分支 pm-data，生产经 raw.githubusercontent 读取（modules/polymarket/server.ts 竞速源）。
+# 12-21：schedule 被 GitHub 限流成数小时一次 → 改为单次 run 内每 2 分钟循环采集 5h45m + 推送，
+#        并加 concurrency 让新的 schedule/dispatch 触发时顶替旧循环，保证全天持续刷新。
 name: collect-polymarket
 on:
   schedule:
     - cron: "*/30 * * * *"
+  push:
+    paths:
+      - ".github/workflows/collect-polymarket.yml"
+      - "modules/polymarket/collect.ts"
+      - "scripts/collect-polymarket.mjs"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: collect-polymarket
+  cancel-in-progress: true
+
 jobs:
   collect:
     runs-on: ubuntu-latest
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Collect
-        run: node scripts/collect-polymarket.mjs polymarket.json
-      - name: Publish pm-data branch
+      - name: Loop collect every 2min & publish pm-data
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # 孤儿分支只放产物：每次单 commit force push，历史不膨胀
-          git checkout --orphan pm-data-tmp
-          git rm -rf --cached . >/dev/null 2>&1 || true
-          # 排除 .git（删了它后续 git 命令全挂）和产物本身
-          find . -mindepth 1 -maxdepth 1 ! -name 'polymarket.json' ! -name '.git' -exec rm -rf {} +
-          git add polymarket.json
-          git commit -m "polymarket.json $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          git push -f origin pm-data-tmp:pm-data
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
+          PUB=/tmp/pm-pub
+          rm -rf "$PUB" && mkdir -p "$PUB"
+          if ! git clone -q --branch pm-data --single-branch --depth 1 "https://github.com/${REPO}.git" "$PUB" 2>/dev/null; then
+            git -C "$PUB" init -q
+            git -C "$PUB" remote add origin "https://github.com/${REPO}.git"
+          fi
+          cd "$PUB"
+          END=$(( $(date +%s) + 5*3600 + 45*60 ))
+          while [ "$(date +%s)" -lt "$END" ]; do
+            t0=$(date +%s)
+            if node "$GITHUB_WORKSPACE/scripts/collect-polymarket.mjs" "$PUB/polymarket.json"; then
+              git checkout -q --orphan "pm-$t0"
+              git rm -rf --cached . >/dev/null 2>&1 || true
+              find . -mindepth 1 -maxdepth 1 ! -name 'polymarket.json' ! -name '.git' -exec rm -rf {} +
+              git add polymarket.json
+              git commit -qm "polymarket.json $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              git push -qf origin "HEAD:pm-data" || echo "push failed"
+              git checkout -q --detach
+              git branch -q -D "pm-$t0" || true
+            fi
+            dt=$(( $(date +%s) - t0 ))
+            if [ "$dt" -lt 120 ]; then sleep $(( 120 - dt )); fi
+          done
