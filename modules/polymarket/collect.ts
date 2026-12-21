@@ -37,7 +37,7 @@ export const CAT_META: Record<string, { label: string; color: string }> = {
   energy: { label: "能源", color: "#c97b4a" },
 };
 const CAT_RULES: Array<{ cat: string; re: RegExp }> = [
-  { cat: "central_bank", re: /\b(fed|fomc|fed rates|federal reserve|jerome powell|powell|interest rates?|rate cuts?|rate hikes?|rate decision|monetary policy|ecb|european central bank|bank of japan|boj|boe|bank of england|pboc|people'?s bank of china|central bank|policy rate|reserve bank)\b/i },
+  { cat: "central_bank", re: /\b(fed|fomc|fed rates|federal reserve|jerome powell|interest rates?|rate cuts?|rate hikes?|rate decision|monetary policy|ecb|european central bank|bank of japan|boj|boe|bank of england|pboc|people'?s bank of china|central bank|policy rate|reserve bank)\b/i },
   { cat: "macro", re: /\b(economy|economic policy|economics|economic growth|inflation|cpi|ppi|pce|jobs report|payrolls?|recession|gdp|unemployment|government shutdown|debt limit|debt ceiling|us debt|budget|tax cuts?|spending bill|treasury (yield|sector)|bond yields?|retail sales|industrial production|wage growth|housing starts|sovereign default|debt default)\b/i },
   { cat: "trade", re: /\b(tariffs?|tariff rate|trade war|trade policy|trade deal|trade agreement|trade talks|import dut|export ban|export dut|embargo|sanctions?|section 232|section 338|duty rate)\b/i },
   { cat: "geopolitics", re: /\b(geopolitics|geo politics|ukraine|russia|israel|israeli|iran|iranian|gaza|china|taiwan|north korea|korea|middle east|venezuela|cuba|cuban|nato|nuclear|war|ceasefire|military|defense|strait of hormuz|hormuz|blockade|invade|invasion)\b/i },
@@ -46,7 +46,7 @@ const CAT_RULES: Array<{ cat: string; re: RegExp }> = [
 ];
 const TAG_CAT: Array<{ cat: string; slugs: string[] }> = [
   { cat: "central_bank", slugs: ["fed", "fomc", "fed-rates", "federal-reserve", "central-bank", "ecb", "boj", "pboc", "interest-rates", "rate-cuts", "rate-hikes", "bank-of-japan", "bank-of-england"] },
-  { cat: "macro", slugs: ["economy", "economics", "macro", "inflation", "cpi", "gdp", "unemployment", "recession", "jobs-report", "economic-policy", "pce"] },
+  { cat: "macro", slugs: ["economics", "macro", "inflation", "cpi", "gdp", "unemployment", "recession", "jobs-report", "economic-policy", "pce"] },
   { cat: "trade", slugs: ["tariffs", "trade-war", "trade-deal", "trade-policy", "exports", "imports", "sanctions"] },
   { cat: "geopolitics", slugs: ["geopolitics", "ukraine", "russia", "israel", "iran", "china", "venezuela", "cuba", "middle-east", "nato", "ceasefire"] },
   { cat: "election", slugs: ["elections", "politics", "trump", "us-presidential-election", "global-elections", "world-elections", "main-election"] },
