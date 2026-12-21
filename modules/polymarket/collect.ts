@@ -20,7 +20,8 @@ export type EventOut = {
   outcomes: Outcome[];
 };
 
-export const CAP = 60;
+export const CAP = 72;          // 六类 × PER_CAT 上限
+export const PER_CAT = 12;      // 每类最多条数（12-21：原来全局截断会被 election/geopolitics 占满）
 export const MIN_VOL_24H = 3000;
 export const MIN_VOLUME = 50_000;
 
@@ -67,13 +68,14 @@ const PLACES: Array<[RegExp, string, number, number]> = [
   [/saudi|riyadh/i, "沙特", 24.71, 46.68],
   [/opec|vienna/i, "奥地利", 48.21, 16.37],
   [/china|chinese|beijing|shanghai|shenzhen|pboc|yuan|renminbi/i, "中国", 39.904, 116.407],
+  [/greenland/i, "格陵兰", 72.0, -40.0],
+  [/venezuela|caracas|maduro|machado/i, "委内瑞拉", 10.48, -66.9],
+  [/cuba|cuban|havana/i, "古巴", 23.11, -82.37],
   [/united states|u\.s\.|\bUS\b|usa|washington|white house|new york|california|texas|federal reserve|fomc|wall street|trump|republican|democrat|american|congress|senate/i, "美国", 38.895, -77.036],
   [/canada|ottawa|ontario|quebec/i, "加拿大", 45.42, -75.7],
   [/mexico/i, "墨西哥", 19.43, -99.13],
   [/brazil|brasilia/i, "巴西", -15.79, -47.88],
   [/argentina/i, "阿根廷", -34.6, -58.38],
-  [/venezuela|caracas|maduro|machado/i, "委内瑞拉", 10.48, -66.9],
-  [/cuba|cuban|havana/i, "古巴", 23.11, -82.37],
   [/bolivia/i, "玻利维亚", -16.5, -68.15],
   [/ecuador/i, "厄瓜多尔", -0.18, -78.47],
   [/paraguay/i, "巴拉圭", -25.26, -57.58],
@@ -305,8 +307,18 @@ export async function toEvents(
   const events = raw
     .map(normalize)
     .filter((e): e is EventOut => e !== null)
-    .sort((a, b) => b.volume24hr - a.volume24hr)
-    .slice(0, CAP * 2); // 翻译前多留余量，翻译不丢条
+    .sort((a, b) => b.volume24hr - a.volume24hr);
+
+  // 先按类别分组、每类取成交量前 PER_CAT 条，再翻译（省翻译调用，且各类都不会被挤掉）
+  const groups = new Map<string, EventOut[]>();
+  for (const e of events) {
+    const g = groups.get(e.category);
+    if (g) g.push(e);
+    else groups.set(e.category, [e]);
+  }
+  const ordered = [...groups.entries()]
+    .sort((a, b) => Math.max(...b[1].map((x) => x.volume24hr)) - Math.max(...a[1].map((x) => x.volume24hr)))
+    .flatMap(([, list]) => list.slice(0, PER_CAT));
 
   const tr = async (prefix: string, text: string): Promise<string | null> => {
     const key = prefix + text;
@@ -318,7 +330,7 @@ export async function toEvents(
   };
 
   // 翻译：逐条串行太慢 → 并发 6 路；mymemory 免费档限速友好
-  const queue = [...events];
+  const queue = [...ordered];
   const workers = Array.from({ length: 6 }, async () => {
     for (;;) {
       const e = queue.shift();
@@ -329,17 +341,6 @@ export async function toEvents(
   });
   await Promise.all(workers);
 
-  // 分区排序：区按组内最热 24h 降序（groupByCategory 口径），区内已按 24h 降序
-  const groups = new Map<string, EventOut[]>();
-  for (const e of events) {
-    const g = groups.get(e.category);
-    if (g) g.push(e);
-    else groups.set(e.category, [e]);
-  }
-  const ordered = [...groups.entries()]
-    .sort((a, b) => Math.max(...b[1].map((x) => x.volume24hr)) - Math.max(...a[1].map((x) => x.volume24hr)))
-    .flatMap(([, list]) => list)
-    .slice(0, CAP);
   return { generatedAt: new Date().toISOString(), events: ordered };
 }
 
