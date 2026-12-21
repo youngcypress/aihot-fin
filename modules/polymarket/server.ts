@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { defineServerModule } from "@aihot/backend/modules";
 import { fetchGamma, fetchRaw, type EventOut } from "./collect.ts";
 
-const TTL_MS = 60_000; // 12-21：pm-data 每 2 分钟刷新，服务端缓存从 5 分钟收到 1 分钟
+const TTL_MS = 90_000; // 12-21：pm-data 循环采集，服务端 90s 缓存（Contents API 未鉴权 60次/h 限流内）
 const STATIC_FILE = path.join(process.env.AIHOT_DATA_DIR || "/data", "polymarket.json");
 
 type PmData = { generatedAt: string; events: EventOut[] };

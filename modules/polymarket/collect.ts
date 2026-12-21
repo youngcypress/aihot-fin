@@ -390,14 +390,23 @@ export async function fetchGamma(cache: TransCache = new Map()): Promise<{ gener
   return toEvents(await fetchGammaRaw(), cache);
 }
 
-/** 拉静态产物（生产主源；分支未建时 404 抛错，由调用方与 gamma 竞速） */
+/** 拉静态产物（生产主源；raw 在国内服务器时通时断 → 与 GitHub Contents API 竞速，任一成功即用） */
 export async function fetchRaw(): Promise<{ generatedAt: string; events: EventOut[] }> {
-  const res = await fetch(STATIC_URL, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`pm-data ${res.status}`);
-  const d = (await res.json()) as { generatedAt?: string; events?: EventOut[] };
-  if (!Array.isArray(d.events) || !d.events.length) throw new Error("pm-data empty");
-  return { generatedAt: d.generatedAt || new Date().toISOString(), events: d.events };
+  const parse = async (u: string, headers: Record<string, string>): Promise<{ generatedAt: string; events: EventOut[] }> => {
+    const res = await fetch(u, { headers, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`pm-data ${res.status}`);
+    const d = (await res.json()) as { generatedAt?: string; events?: EventOut[] };
+    if (!Array.isArray(d.events) || !d.events.length) throw new Error("pm-data empty");
+    return { generatedAt: d.generatedAt || new Date().toISOString(), events: d.events };
+  };
+  const apiHeaders: Record<string, string> = { accept: "application/vnd.github.raw" };
+  if (process.env.GITHUB_TOKEN) apiHeaders.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  return Promise.any([
+    parse(STATIC_URL, { accept: "application/json" }),
+    parse(API_URL, apiHeaders),
+  ]);
 }
+
+/** GitHub Contents API 同文件（raw.githubusercontent 被墙/抖动时的兜底，60次/h 未鉴权） */
+export const API_URL =
+  "https://api.github.com/repos/youngcypress/aihot-fin/contents/polymarket.json?ref=pm-data";
